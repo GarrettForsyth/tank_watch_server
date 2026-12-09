@@ -9,6 +9,9 @@
     "consumer",
     "notification-service"
   ],
+  "engines": {
+    "node": ">=26 <27"
+  },
   "scripts": {
     "predev": "npm run build -w shared-infra",
     "dev": "concurrently -n \"gateway,core-api,readings-api,consumer,notification\" -c \"blue,green,cyan,yellow,magenta\" \"npm run dev -w gateway\" \"npm run dev -w core-api\" \"npm run dev -w readings-api\" \"npm run dev -w consumer\" \"npm run dev -w notification-service\""
