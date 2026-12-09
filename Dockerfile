@@ -2,13 +2,15 @@
 # Build a specific service with:  --build-arg SERVICE=<workspace dir>
 # (docker-compose.yml does this for each service.)
 
-FROM node:22-bookworm-slim AS base
+# Keep in step with .nvmrc and the engines field in package.json.
+FROM node:26-bookworm-slim AS base
 WORKDIR /app
 
 # ---- Install all dependencies (dev included, needed to compile TypeScript) ----
 FROM base AS deps
-# better-sqlite3 is a native module; these let it compile if no prebuilt
-# binary matches this Node version.
+# better-sqlite3 is a native module. It ships prebuilt binaries for
+# linux-x64/arm64 (Node-API, so any Node version); these let it compile
+# on any other platform.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 make g++ \
  && rm -rf /var/lib/apt/lists/*
