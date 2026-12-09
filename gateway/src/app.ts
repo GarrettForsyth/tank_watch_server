@@ -18,6 +18,10 @@ const readingsApi = process.env.READINGS_SERVICE ?? "";
 const coreApi = process.env.CORE_SERVICE ?? "";
 
 export const app = express();
+
+// Docker healthcheck (before authenticate). Not forwarded to other services.
+app.get('/health', (_req, res) => { res.json({ status: 'ok' }) });
+
 app.use(authenticate);
 
 app.use('/api/readings', createProxyMiddleware({ 

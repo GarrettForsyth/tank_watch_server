@@ -13,8 +13,21 @@
 #
 # `restart: unless-stopped` + Docker starting at boot = the stack comes back
 # by itself after a reboot or power cut.
+#
+# Healthchecks: services start only once what they depend on is healthy, and
+# `docker compose ps` shows each one's health. The Node services use
+# shared-infra/src/health/check.ts: an HTTP GET of /health, or for the
+# consumer and notification-service (no HTTP port) a heartbeat file they
+# write while connected. Docker does not restart an unhealthy container;
+# deploy.sh fails the deploy if one doesn't become healthy.
 
 name: tankwatch
+
+x-healthcheck-timing: &healthcheck-timing
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
 
 x-node-service: &node-service
   restart: unless-stopped
@@ -23,6 +36,8 @@ x-node-service: &node-service
 
 services:
   # ---------------------------------------------------------------- infra --
+  # No healthcheck: anonymous access is off, so checking needs credentials.
+  # The consumer is only healthy while connected to it, which covers it.
   mosquitto:
     image: eclipse-mosquitto:2
     restart: unless-stopped
@@ -50,10 +65,17 @@ services:
     volumes:
       - influxdb_data:/var/lib/influxdb2
       - influxdb_config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      <<: *healthcheck-timing
+      start_period: 60s   # first-start setup takes longer
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      <<: *healthcheck-timing
 
   # ------------------------------------------------------------- services --
   gateway:
@@ -67,7 +89,12 @@ services:
       PORT: 3000
       CORE_SERVICE: http://core-api:3001
       READINGS_SERVICE: http://readings-api:3002
-    depends_on: [core-api, readings-api]
+    healthcheck:
+      test: ["CMD", "node", "/app/shared-infra/dist/health/check.js", "http://localhost:3000/health"]
+      <<: *healthcheck-timing
+    depends_on:
+      core-api: { condition: service_healthy }
+      readings-api: { condition: service_healthy }
 
   core-api:
     <<: *node-service
@@ -82,7 +109,11 @@ services:
       REDIS_HOST: redis
     volumes:
       - core_data:/data
-    depends_on: [redis]
+    healthcheck:
+      test: ["CMD", "node", "/app/shared-infra/dist/health/check.js", "http://localhost:3001/health"]
+      <<: *healthcheck-timing
+    depends_on:
+      redis: { condition: service_healthy }
 
   readings-api:
     <<: *node-service
@@ -95,7 +126,11 @@ services:
       INFLUXDB_TOKEN: ${INFLUXDB_TOKEN}
       INFLUXDB_ORG: ${INFLUXDB_ORG:-tankwatch}
       INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-tankwatch}
-    depends_on: [influxdb]
+    healthcheck:
+      test: ["CMD", "node", "/app/shared-infra/dist/health/check.js", "http://localhost:3002/health"]
+      <<: *healthcheck-timing
+    depends_on:
+      influxdb: { condition: service_healthy }
 
   consumer:
     <<: *node-service
@@ -113,7 +148,14 @@ services:
       CORE_SERVICE: http://core-api:3001
       REDIS_HOST: redis
       REPORTING_OFFLINE_THRESHOLD_MINUTES: ${REPORTING_OFFLINE_THRESHOLD_MINUTES:-10}
-    depends_on: [mosquitto, influxdb, redis, core-api]
+    healthcheck:
+      test: ["CMD", "node", "/app/shared-infra/dist/health/check.js", "--heartbeat"]
+      <<: *healthcheck-timing
+    depends_on:
+      mosquitto: { condition: service_started }
+      influxdb: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      core-api: { condition: service_healthy }
 
   notification-service:
     <<: *node-service
@@ -127,7 +169,11 @@ services:
       # Directory mount so the rest of the stack still starts before the
       # Firebase key has been placed in ./secrets/.
       - ./secrets:/run/secrets:ro
-    depends_on: [redis]
+    healthcheck:
+      test: ["CMD", "node", "/app/shared-infra/dist/health/check.js", "--heartbeat"]
+      <<: *healthcheck-timing
+    depends_on:
+      redis: { condition: service_healthy }
 
 volumes:
   mosquitto_data:
