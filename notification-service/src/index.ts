@@ -12,7 +12,7 @@ dotenv.config({ path: `.env.${process.env.NODE_ENV}` });
 import * as admin from 'firebase-admin';
 import { ServiceAccount } from 'firebase-admin';
 import { readFileSync } from 'fs';
-import { getSubscriber, getPublisher, SensorBreachDispatch, BreachType, CHANNELS } from '@tankwatch/shared-infra';
+import { getSubscriber, getPublisher, SensorBreachDispatch, BreachType, CHANNELS, PushTokenInvalid } from '@tankwatch/shared-infra';
 import { handleMessage, MessageHandlerDeps } from './services/messageHandler';
 
 const COOLDOWN_SECONDS = 1800; // 30 minutes
@@ -57,10 +57,15 @@ async function sendNotification(dispatch: SensorBreachDispatch): Promise<void> {
   });
 }
 
+async function reportInvalidToken(token: string): Promise<void> {
+  const event: PushTokenInvalid = { token };
+  await getPublisher().publish(CHANNELS.PUSH_TOKEN_INVALID, JSON.stringify(event));
+}
+
 async function main(): Promise<void> {
   initFirebase();
 
-  const deps: MessageHandlerDeps = { isOnCooldown, setCooldown, sendNotification };
+  const deps: MessageHandlerDeps = { isOnCooldown, setCooldown, sendNotification, reportInvalidToken };
 
   const subscriber = getSubscriber();
   await subscriber.subscribe(CHANNELS.NOTIFICATION_DISPATCH);

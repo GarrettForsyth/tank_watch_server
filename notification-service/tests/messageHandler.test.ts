@@ -7,7 +7,7 @@
  ******************************************************************************/
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { BreachType, SensorBreachDispatch } from '@tankwatch/shared-infra'
-import { handleMessage, parseDispatch, MessageHandlerDeps } from '../src/services/messageHandler'
+import { handleMessage, parseDispatch, isStaleTokenError, MessageHandlerDeps } from '../src/services/messageHandler'
 
 const validDispatch: SensorBreachDispatch = {
   type: 'sensor_breach',
@@ -25,8 +25,13 @@ function makeDeps(overrides: Partial<MessageHandlerDeps> = {}) {
     isOnCooldown: vi.fn<MessageHandlerDeps['isOnCooldown']>().mockResolvedValue(false),
     setCooldown: vi.fn<MessageHandlerDeps['setCooldown']>().mockResolvedValue(undefined),
     sendNotification: vi.fn<MessageHandlerDeps['sendNotification']>().mockResolvedValue(undefined),
+    reportInvalidToken: vi.fn<MessageHandlerDeps['reportInvalidToken']>().mockResolvedValue(undefined),
     ...overrides,
   }
+}
+
+function fcmError(code: string): Error {
+  return Object.assign(new Error(code), { code })
 }
 
 beforeEach(() => {
@@ -100,10 +105,47 @@ describe('handleMessage', () => {
     expect(deps.setCooldown).not.toHaveBeenCalled()
   })
 
+  it.each([
+    'messaging/registration-token-not-registered',
+    'messaging/invalid-registration-token',
+  ])('reports the push token as invalid when FCM fails with %s', async (code) => {
+    const deps = makeDeps({ sendNotification: vi.fn().mockRejectedValue(fcmError(code)) })
+    await handleMessage(JSON.stringify(validDispatch), deps)
+
+    expect(deps.reportInvalidToken).toHaveBeenCalledWith('token-abc')
+    expect(deps.setCooldown).not.toHaveBeenCalled()
+  })
+
+  it('does not report the token for other FCM errors', async () => {
+    const deps = makeDeps({ sendNotification: vi.fn().mockRejectedValue(fcmError('messaging/internal-error')) })
+    await handleMessage(JSON.stringify(validDispatch), deps)
+
+    expect(deps.reportInvalidToken).not.toHaveBeenCalled()
+  })
+
+  it('resolves when reporting an invalid token fails', async () => {
+    const deps = makeDeps({
+      sendNotification: vi.fn().mockRejectedValue(fcmError('messaging/registration-token-not-registered')),
+      reportInvalidToken: vi.fn().mockRejectedValue(new Error('redis down')),
+    })
+    await expect(handleMessage(JSON.stringify(validDispatch), deps)).resolves.toBeUndefined()
+  })
+
   it('resolves when setting the cooldown fails after a successful send', async () => {
     const deps = makeDeps({ setCooldown: vi.fn().mockRejectedValue(new Error('redis down')) })
     await expect(handleMessage(JSON.stringify(validDispatch), deps)).resolves.toBeUndefined()
 
     expect(deps.sendNotification).toHaveBeenCalledOnce()
+  })
+})
+
+describe('isStaleTokenError', () => {
+  it.each([
+    [null, false],
+    [new Error('plain'), false],
+    [{ code: 'messaging/invalid-argument' }, false],
+    [{ code: 'messaging/registration-token-not-registered' }, true],
+  ])('%o -> %s', (error, expected) => {
+    expect(isStaleTokenError(error)).toBe(expected)
   })
 })

@@ -6,7 +6,8 @@
  * Description: Handles notification:dispatch messages from Redis.
  *
  * Parses and validates each message, applies the per-sensor cooldown and
- * sends the notification. External calls (Redis, FCM) are injected so the
+ * sends the notification. If FCM rejects the push token as stale, reports it
+ * so core-api can delete it. External calls (Redis, FCM) are injected so the
  * logic can be tested without them. handleMessage never rejects: a bad
  * message or a failing dependency is logged and dropped, so one message can't
  * take the service down.
@@ -17,6 +18,19 @@ export interface MessageHandlerDeps {
   isOnCooldown(sensorId: string, breach: BreachType): Promise<boolean>;
   setCooldown(sensorId: string, breach: BreachType): Promise<void>;
   sendNotification(dispatch: SensorBreachDispatch): Promise<void>;
+  reportInvalidToken(token: string): Promise<void>;
+}
+
+/* FCM error codes meaning the token will never work again and should be dropped */
+const STALE_TOKEN_ERROR_CODES: readonly string[] = [
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+];
+
+export function isStaleTokenError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && STALE_TOKEN_ERROR_CODES.includes(code);
 }
 
 const BREACH_TYPES: readonly string[] = Object.values(BreachType);
@@ -78,6 +92,15 @@ async function handleSensorBreach(dispatch: SensorBreachDispatch, deps: MessageH
   try {
     await deps.sendNotification(dispatch);
   } catch (error) {
+    if (isStaleTokenError(error)) {
+      console.warn(`Push token for sensor ${sensorId} is no longer valid, reporting it for removal`);
+      try {
+        await deps.reportInvalidToken(dispatch.pushToken);
+      } catch (reportError) {
+        console.error('Failed to report invalid push token:', reportError);
+      }
+      return;
+    }
     console.error(`Failed to send notification for sensor ${sensorId}:`, error);
     return;
   }
