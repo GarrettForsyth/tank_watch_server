@@ -12,7 +12,7 @@ dotenv.config({ path: `.env.${process.env.NODE_ENV}` });
 import * as admin from 'firebase-admin';
 import { ServiceAccount } from 'firebase-admin';
 import { readFileSync } from 'fs';
-import { getSubscriber, getPublisher, NotificationDispatch, BreachType, CHANNELS, PushTokenInvalid } from '@tankwatch/shared-infra';
+import { getSubscriber, getPublisher, startHeartbeat, NotificationDispatch, BreachType, CHANNELS, PushTokenInvalid } from '@tankwatch/shared-infra';
 import { toFcmData } from './services/fcmPayload';
 import { handleMessage, MessageHandlerDeps } from './services/messageHandler';
 
@@ -62,6 +62,9 @@ async function main(): Promise<void> {
 
   const subscriber = getSubscriber();
   await subscriber.subscribe(CHANNELS.NOTIFICATION_DISPATCH);
+
+  // Healthy while the Redis subscription connection is up.
+  startHeartbeat('notification-service', () => subscriber.status === 'ready');
   console.log('Notification service listening...');
 
   subscriber.on('message', (channel: string, message: string) => {

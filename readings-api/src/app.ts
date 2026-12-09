@@ -16,6 +16,11 @@ import { createReadingsRouter } from './routes/readings'
 const readingRepository = new ReadingRepository();
 
 export const app = express();
+
+// Docker healthcheck (before authenticate). Liveness only: if InfluxDB is down,
+// restarting this service wouldn't help.
+app.get('/health', (_req, res) => { res.json({ status: 'ok' }) });
+
 app.use(authenticate);
 app.use(express.json());
 app.use('/', createReadingsRouter(readingRepository));

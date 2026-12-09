@@ -10,6 +10,13 @@ cd "$(dirname "$(readlink -f "$0")")"
 ./backup.sh pre-deploy || echo "WARNING: pre-deploy backup failed; deploying anyway."
 
 git pull --ff-only origin main
-docker compose up -d --build --remove-orphans
+# --wait: fail the deploy (and the CI job) if a service doesn't become healthy
+# or running within the timeout. The containers are left as they are, so check
+# `docker compose ps` and `docker compose logs <service>` on this host.
+if ! docker compose up -d --build --remove-orphans --wait --wait-timeout 180; then
+  docker compose ps
+  echo "ERROR: a service did not become healthy; see docker compose logs on the host." >&2
+  exit 1
+fi
 docker image prune -f >/dev/null
 docker compose ps

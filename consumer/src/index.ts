@@ -11,7 +11,7 @@ dotenv.config({ path: `.env.${process.env.NODE_ENV}` });
 
 import { startMqttConsumer, getConnectedSinceMs } from './services/mqtt';
 import { startReportingWatchdog } from './services/reportingStatus';
-import { getSubscriber, CHANNELS } from '@tankwatch/shared-infra';
+import { getSubscriber, getPublisher, startHeartbeat, CHANNELS } from '@tankwatch/shared-infra';
 import { SensorConfigUpdated } from '@tankwatch/shared-infra';
 import { invalidateConfig } from './services/configCache';
 
@@ -35,3 +35,6 @@ function startConfigWatcher(): void {
 startMqttConsumer();
 startConfigWatcher();
 startReportingWatchdog(getConnectedSinceMs);
+
+// Healthy while connected to both the MQTT broker and Redis.
+startHeartbeat('consumer', () => getConnectedSinceMs() !== null && getPublisher().status === 'ready');

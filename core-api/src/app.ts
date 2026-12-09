@@ -18,6 +18,8 @@ import { createDevicesRouter } from './routes/devices';
 import { createSensorsRouter } from './routes/sensors';
 import { createNotificationsRouter } from './routes/notifications';
 import { createInternalRouter } from './routes/internal';
+import { db } from './db';
+import { sql } from 'drizzle-orm';
 
 const deviceRepository = new DeviceRepository();
 const sensorRepository = new SensorRepository();
@@ -25,6 +27,18 @@ const notificationRepository = new NotificationRepository();
 const tankRepository = new TankRepository();
 
 export const app = express();
+
+// Docker healthcheck. Before authenticate; also checks SQLite answers a query.
+app.get('/health', (_req, res) => {
+  try {
+    db.get(sql`select 1`);
+    res.json({ status: 'ok' });
+  } catch (error) {
+    console.error('[health] SQLite check failed:', error);
+    res.status(503).json({ status: 'unavailable' });
+  }
+});
+
 app.use(authenticate);
 app.use(express.json());
 app.use('/devices/', createDevicesRouter(deviceRepository));
