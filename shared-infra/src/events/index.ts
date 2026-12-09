@@ -42,3 +42,8 @@ export type SensorBreachDispatch = {
 /* Discriminated union to support different notification types */
 export type NotificationDispatch = SensorBreachDispatch // | DeviceOfflineDispatch | ...
 
+/* When FCM reports a push token as unregistered or invalid, so it can be removed */
+export type PushTokenInvalid = {
+  token: string
+}
+
