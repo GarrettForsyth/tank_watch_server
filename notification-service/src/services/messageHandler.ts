@@ -5,19 +5,19 @@
  * Date: December 9th 2026
  * Description: Handles notification:dispatch messages from Redis.
  *
- * Parses and validates each message, applies the per-sensor cooldown and
- * sends the notification. If FCM rejects the push token as stale, reports it
+ * Parses and validates each message, applies the per-sensor cooldown (breach
+ * alerts only) and sends the notification. If FCM rejects the push token as stale, reports it
  * so core-api can delete it. External calls (Redis, FCM) are injected so the
  * logic can be tested without them. handleMessage never rejects: a bad
  * message or a failing dependency is logged and dropped, so one message can't
  * take the service down.
  ******************************************************************************/
-import { BreachType, NotificationDispatch, SensorBreachDispatch } from '@tankwatch/shared-infra';
+import { BreachType, NotificationDispatch, ReportingStatusDispatch, SensorBreachDispatch } from '@tankwatch/shared-infra';
 
 export interface MessageHandlerDeps {
   isOnCooldown(sensorId: string, breach: BreachType): Promise<boolean>;
   setCooldown(sensorId: string, breach: BreachType): Promise<void>;
-  sendNotification(dispatch: SensorBreachDispatch): Promise<void>;
+  sendNotification(dispatch: NotificationDispatch): Promise<void>;
   reportInvalidToken(token: string): Promise<void>;
 }
 
@@ -56,6 +56,22 @@ export function isSensorBreachDispatch(value: unknown): value is SensorBreachDis
   );
 }
 
+export function isReportingStatusDispatch(value: unknown): value is ReportingStatusDispatch {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v['type'] === 'reporting_status' &&
+    (v['scope'] === 'device' || v['scope'] === 'sensor') &&
+    (v['status'] === 'offline' || v['status'] === 'online') &&
+    isNonEmptyString(v['sensorId']) &&
+    isNonEmptyString(v['pushToken']) &&
+    typeof v['tankName'] === 'string' &&
+    typeof v['deviceName'] === 'string' &&
+    typeof v['sensorDisplayName'] === 'string' &&
+    isNonEmptyString(v['lastSeen'])
+  );
+}
+
 /* Returns the parsed dispatch, or null if the message is malformed or of an unknown type */
 export function parseDispatch(message: string): NotificationDispatch | null {
   let parsed: unknown;
@@ -67,9 +83,31 @@ export function parseDispatch(message: string): NotificationDispatch | null {
   }
 
   if (isSensorBreachDispatch(parsed)) return parsed;
+  if (isReportingStatusDispatch(parsed)) return parsed;
 
   console.warn('Dropping notification message with unknown type or invalid fields:', message);
   return null;
+}
+
+/* Sends the notification. Returns whether it was sent; failures are logged, and stale tokens reported. */
+async function send(dispatch: NotificationDispatch, deps: MessageHandlerDeps): Promise<boolean> {
+  const { sensorId } = dispatch;
+  try {
+    await deps.sendNotification(dispatch);
+    return true;
+  } catch (error) {
+    if (isStaleTokenError(error)) {
+      console.warn(`Push token for sensor ${sensorId} is no longer valid, reporting it for removal`);
+      try {
+        await deps.reportInvalidToken(dispatch.pushToken);
+      } catch (reportError) {
+        console.error('Failed to report invalid push token:', reportError);
+      }
+      return false;
+    }
+    console.error(`Failed to send ${dispatch.type} notification for sensor ${sensorId}:`, error);
+    return false;
+  }
 }
 
 async function handleSensorBreach(dispatch: SensorBreachDispatch, deps: MessageHandlerDeps): Promise<void> {
@@ -89,27 +127,23 @@ async function handleSensorBreach(dispatch: SensorBreachDispatch, deps: MessageH
     return;
   }
 
-  try {
-    await deps.sendNotification(dispatch);
-  } catch (error) {
-    if (isStaleTokenError(error)) {
-      console.warn(`Push token for sensor ${sensorId} is no longer valid, reporting it for removal`);
-      try {
-        await deps.reportInvalidToken(dispatch.pushToken);
-      } catch (reportError) {
-        console.error('Failed to report invalid push token:', reportError);
-      }
-      return;
-    }
-    console.error(`Failed to send notification for sensor ${sensorId}:`, error);
-    return;
-  }
+  if (!(await send(dispatch, deps))) return;
   console.log(`Notification sent for sensor ${sensorId}: ${breachType}`);
 
   try {
     await deps.setCooldown(sensorId, breachType);
   } catch (error) {
     console.error(`Notification sent but failed to set cooldown for sensor ${sensorId}:`, error);
+  }
+}
+
+/*
+ * No cooldown: the consumer only publishes when a sensor changes state, and a
+ * sensor has to be quiet for the whole offline threshold to change again.
+ */
+async function handleReportingStatus(dispatch: ReportingStatusDispatch, deps: MessageHandlerDeps): Promise<void> {
+  if (await send(dispatch, deps)) {
+    console.log(`Notification sent: ${dispatch.scope} ${dispatch.status} (sensor ${dispatch.sensorId})`);
   }
 }
 
@@ -121,6 +155,9 @@ export async function handleMessage(message: string, deps: MessageHandlerDeps): 
     switch (dispatch.type) {
       case 'sensor_breach':
         await handleSensorBreach(dispatch, deps);
+        break;
+      case 'reporting_status':
+        await handleReportingStatus(dispatch, deps);
         break;
     }
   } catch (error) {
