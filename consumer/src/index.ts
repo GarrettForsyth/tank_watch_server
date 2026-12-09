@@ -12,8 +12,7 @@ dotenv.config({ path: `.env.${process.env.NODE_ENV}` });
 import { startMqttConsumer, getConnectedSinceMs } from './services/mqtt';
 import { startReportingWatchdog } from './services/reportingStatus';
 import { getSubscriber, getPublisher, startHeartbeat, CHANNELS } from '@tankwatch/shared-infra';
-import { SensorConfigUpdated } from '@tankwatch/shared-infra';
-import { invalidateConfig } from './services/configCache';
+import { handleConfigUpdatedMessage } from './services/configCache';
 
 function startConfigWatcher(): void {
   const subscriber = getSubscriber();
@@ -22,13 +21,8 @@ function startConfigWatcher(): void {
   subscriber.on('message', (channel: string, message: string) => {
     if (channel !== CHANNELS.SENSOR_CONFIG_UPDATED) return;
 
-    try {
-      const event: SensorConfigUpdated = JSON.parse(message);
-      invalidateConfig(event.romAddress);
-      console.log(`Config cache invalidated for sensor: ${event.romAddress}`);
-    } catch {
-      console.warn('Failed to parse config:updated event:', message);
-    }
+    const romAddress = handleConfigUpdatedMessage(message);
+    if (romAddress) console.log(`Config cache updated for sensor: ${romAddress}`);
   });
 }
 
