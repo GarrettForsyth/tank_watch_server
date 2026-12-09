@@ -1,0 +1,106 @@
+/*******************************************************************************
+ * Filename: messageHandler.ts
+ * Project: Tank Watch (Server)
+ * Author: Garrett Forsyth
+ * Date: December 9th 2026
+ * Description: Handles notification:dispatch messages from Redis.
+ *
+ * Parses and validates each message, applies the per-sensor cooldown and
+ * sends the notification. External calls (Redis, FCM) are injected so the
+ * logic can be tested without them. handleMessage never rejects: a bad
+ * message or a failing dependency is logged and dropped, so one message can't
+ * take the service down.
+ ******************************************************************************/
+import { BreachType, NotificationDispatch, SensorBreachDispatch } from '@tankwatch/shared-infra';
+
+export interface MessageHandlerDeps {
+  isOnCooldown(sensorId: string, breach: BreachType): Promise<boolean>;
+  setCooldown(sensorId: string, breach: BreachType): Promise<void>;
+  sendNotification(dispatch: SensorBreachDispatch): Promise<void>;
+}
+
+const BREACH_TYPES: readonly string[] = Object.values(BreachType);
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+export function isSensorBreachDispatch(value: unknown): value is SensorBreachDispatch {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v['type'] === 'sensor_breach' &&
+    isNonEmptyString(v['sensorId']) &&
+    isNonEmptyString(v['pushToken']) &&
+    typeof v['tankName'] === 'string' &&
+    typeof v['sensorDisplayName'] === 'string' &&
+    typeof v['measurementType'] === 'string' &&
+    typeof v['value'] === 'number' &&
+    Number.isFinite(v['value']) &&
+    typeof v['breachType'] === 'string' &&
+    BREACH_TYPES.includes(v['breachType'])
+  );
+}
+
+/* Returns the parsed dispatch, or null if the message is malformed or of an unknown type */
+export function parseDispatch(message: string): NotificationDispatch | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(message);
+  } catch {
+    console.warn('Dropping notification message that is not valid JSON:', message);
+    return null;
+  }
+
+  if (isSensorBreachDispatch(parsed)) return parsed;
+
+  console.warn('Dropping notification message with unknown type or invalid fields:', message);
+  return null;
+}
+
+async function handleSensorBreach(dispatch: SensorBreachDispatch, deps: MessageHandlerDeps): Promise<void> {
+  const { sensorId, breachType } = dispatch;
+
+  let onCooldown: boolean;
+  try {
+    onCooldown = await deps.isOnCooldown(sensorId, breachType);
+  } catch (error) {
+    // Skip rather than risk repeat alerts; the next breach reading retries.
+    console.error(`Failed to check cooldown for sensor ${sensorId}, skipping notification:`, error);
+    return;
+  }
+
+  if (onCooldown) {
+    console.log(`Suppressed notification for sensor ${sensorId} (${breachType}): on cooldown`);
+    return;
+  }
+
+  try {
+    await deps.sendNotification(dispatch);
+  } catch (error) {
+    console.error(`Failed to send notification for sensor ${sensorId}:`, error);
+    return;
+  }
+  console.log(`Notification sent for sensor ${sensorId}: ${breachType}`);
+
+  try {
+    await deps.setCooldown(sensorId, breachType);
+  } catch (error) {
+    console.error(`Notification sent but failed to set cooldown for sensor ${sensorId}:`, error);
+  }
+}
+
+export async function handleMessage(message: string, deps: MessageHandlerDeps): Promise<void> {
+  try {
+    const dispatch = parseDispatch(message);
+    if (dispatch === null) return;
+
+    switch (dispatch.type) {
+      case 'sensor_breach':
+        await handleSensorBreach(dispatch, deps);
+        break;
+    }
+  } catch (error) {
+    console.error('Unexpected error handling notification message:', error);
+  }
+}

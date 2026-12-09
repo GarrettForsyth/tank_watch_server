@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "dev": "cross-env NODE_ENV=development ts-node-dev --respawn src/index.ts"
+    "dev": "cross-env NODE_ENV=development ts-node-dev --respawn src/index.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tankwatch/shared-infra": "file:../shared-infra",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "vitest": "^2.1.9"
   }
 }
