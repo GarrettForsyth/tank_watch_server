@@ -23,6 +23,7 @@ import mqtt, { MqttClient } from 'mqtt';
 import { writeReading } from './influxdb';
 import { getConfig } from './configCache';
 import { evaluate } from './AlertEvaluator';
+import { recordReading } from './reportingStatus';
 import { getPublisher, CHANNELS } from '@tankwatch/shared-infra';
 import { SensorBreach, BreachType } from '@tankwatch/shared-infra';
 
@@ -102,6 +103,13 @@ async function evaluateAndAlert(
   await publishBreachEvent(romAddress, value, measurementType, breach);
 }
 
+// When the broker connection was last established; null while disconnected.
+let connectedSinceMs: number | null = null;
+
+export function getConnectedSinceMs(): number | null {
+    return connectedSinceMs;
+}
+
 export function startMqttConsumer(): MqttClient {
     const client = mqtt.connect(process.env.MQTT_BROKER_URL!, {
         username: process.env.MQTT_USERNAME!,
@@ -110,6 +118,7 @@ export function startMqttConsumer(): MqttClient {
 
     client.on('connect', () => {
         console.log('Connected to MQTT broker');
+        connectedSinceMs = Date.now();
         client.subscribe(TOPIC, (err) => {
             if (err) console.error('Failed to subscribe:', err);
             else console.log(`Subscribed to ${TOPIC}`);
@@ -130,6 +139,8 @@ export function startMqttConsumer(): MqttClient {
         }
 
         console.log(`[${parsed.deviceId}] ${parsed.measurementType}/${parsed.sensorModel}/${parsed.romAddress}: ${value}`);
+
+        recordReading(parsed.romAddress, parsed.deviceId);
 
         // Record the reading in the real time database
         try {
@@ -156,6 +167,12 @@ export function startMqttConsumer(): MqttClient {
 
     client.on('disconnect', () => {
         console.warn('Disconnected from MQTT broker');
+        connectedSinceMs = null;
+    });
+
+    // 'close' fires on every lost connection, including network drops that never send 'disconnect'.
+    client.on('close', () => {
+        connectedSinceMs = null;
     });
 
     client.on('reconnect', () => {

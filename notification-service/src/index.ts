@@ -12,7 +12,8 @@ dotenv.config({ path: `.env.${process.env.NODE_ENV}` });
 import * as admin from 'firebase-admin';
 import { ServiceAccount } from 'firebase-admin';
 import { readFileSync } from 'fs';
-import { getSubscriber, getPublisher, SensorBreachDispatch, BreachType, CHANNELS, PushTokenInvalid } from '@tankwatch/shared-infra';
+import { getSubscriber, getPublisher, NotificationDispatch, BreachType, CHANNELS, PushTokenInvalid } from '@tankwatch/shared-infra';
+import { toFcmData } from './services/fcmPayload';
 import { handleMessage, MessageHandlerDeps } from './services/messageHandler';
 
 const COOLDOWN_SECONDS = 1800; // 30 minutes
@@ -42,18 +43,10 @@ async function setCooldown(sensorId: string, breach: BreachType): Promise<void> 
   await getPublisher().set(key, '1', 'EX', COOLDOWN_SECONDS);
 }
 
-async function sendNotification(dispatch: SensorBreachDispatch): Promise<void> {
+async function sendNotification(dispatch: NotificationDispatch): Promise<void> {
   await admin.messaging().send({
     token: dispatch.pushToken,
-    data: {
-      type: 'notification_threshold_breach',
-      sensorId: dispatch.sensorId,
-      tankName: dispatch.tankName,
-      sensorDisplayName: dispatch.sensorDisplayName,
-      value: String(dispatch.value),
-      measurementType: dispatch.measurementType,
-      breach: dispatch.breachType.toString(),
-    },
+    data: toFcmData(dispatch),
   });
 }
 

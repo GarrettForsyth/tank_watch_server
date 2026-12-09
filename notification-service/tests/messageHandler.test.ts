@@ -6,7 +6,7 @@
  * Description: Tests for notification:dispatch message handling.
  ******************************************************************************/
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { BreachType, SensorBreachDispatch } from '@tankwatch/shared-infra'
+import { BreachType, ReportingStatusDispatch, SensorBreachDispatch } from '@tankwatch/shared-infra'
 import { handleMessage, parseDispatch, isStaleTokenError, MessageHandlerDeps } from '../src/services/messageHandler'
 
 const validDispatch: SensorBreachDispatch = {
@@ -17,6 +17,18 @@ const validDispatch: SensorBreachDispatch = {
   value: 29.5,
   measurementType: 'temperature',
   breachType: BreachType.Max,
+  pushToken: 'token-abc',
+}
+
+const reportingDispatch: ReportingStatusDispatch = {
+  type: 'reporting_status',
+  scope: 'device',
+  status: 'offline',
+  sensorId: '42',
+  tankName: 'Reef',
+  deviceName: 'Reef controller',
+  sensorDisplayName: '',
+  lastSeen: '2026-12-09T11:49:00.000Z',
   pushToken: 'token-abc',
 }
 
@@ -43,6 +55,19 @@ beforeEach(() => {
 describe('parseDispatch', () => {
   it('returns a valid sensor_breach dispatch', () => {
     expect(parseDispatch(JSON.stringify(validDispatch))).toEqual(validDispatch)
+  })
+
+  it('returns a valid reporting_status dispatch', () => {
+    expect(parseDispatch(JSON.stringify(reportingDispatch))).toEqual(reportingDispatch)
+  })
+
+  it.each([
+    ['an unknown status', { status: 'sleeping' }],
+    ['an unknown scope', { scope: 'tank' }],
+    ['a missing lastSeen', { lastSeen: undefined }],
+    ['a missing deviceName', { deviceName: undefined }],
+  ])('returns null for a reporting_status dispatch with %s', (_label, overrides) => {
+    expect(parseDispatch(JSON.stringify({ ...reportingDispatch, ...overrides }))).toBeNull()
   })
 
   it.each([
@@ -147,5 +172,25 @@ describe('isStaleTokenError', () => {
     [{ code: 'messaging/registration-token-not-registered' }, true],
   ])('%o -> %s', (error, expected) => {
     expect(isStaleTokenError(error)).toBe(expected)
+  })
+})
+
+describe('handleMessage (reporting_status)', () => {
+  it('sends without checking or setting a cooldown', async () => {
+    const deps = makeDeps({ isOnCooldown: vi.fn().mockResolvedValue(true) })
+    await handleMessage(JSON.stringify(reportingDispatch), deps)
+
+    expect(deps.sendNotification).toHaveBeenCalledWith(reportingDispatch)
+    expect(deps.isOnCooldown).not.toHaveBeenCalled()
+    expect(deps.setCooldown).not.toHaveBeenCalled()
+  })
+
+  it('reports a stale push token', async () => {
+    const deps = makeDeps({
+      sendNotification: vi.fn().mockRejectedValue(fcmError('messaging/registration-token-not-registered')),
+    })
+    await handleMessage(JSON.stringify(reportingDispatch), deps)
+
+    expect(deps.reportInvalidToken).toHaveBeenCalledWith('token-abc')
   })
 })

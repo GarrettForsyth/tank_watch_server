@@ -15,6 +15,7 @@ export const CHANNELS = {
   NOTIFICATION_DISPATCH: 'notification:dispatch',             // FCM Notification requested
   SENSOR_CONFIG_UPDATED: 'sensor:config-updated',             // Sensor's threshold changes
   PUSH_TOKEN_INVALID: 'push-token:invalid',                   // FCM rejected a push token as stale
+  REPORTING_STATUS_CHANGED: 'sensor:reporting-status',        // Sensors stopped or resumed reporting
 } as const;
 
 let publisherInstance: Redis | null = null;

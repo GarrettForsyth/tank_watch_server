@@ -112,6 +112,7 @@ services:
       INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-tankwatch}
       CORE_SERVICE: http://core-api:3001
       REDIS_HOST: redis
+      REPORTING_OFFLINE_THRESHOLD_MINUTES: ${REPORTING_OFFLINE_THRESHOLD_MINUTES:-10}
     depends_on: [mosquitto, influxdb, redis, core-api]
 
   notification-service:
